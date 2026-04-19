@@ -1,0 +1,11 @@
+[0;1;32m●[0m analyst-agent.service - AI Consumer Staples Analyst
+     Loaded: loaded (]8;;file://ubuntu-s-1vcpu-1gb-tor1-01/etc/systemd/system/analyst-agent.service/etc/systemd/system/analyst-agent.service]8;;; [0;1;32menabled[0m; preset: [0;1;32menabled[0m)
+     Active: [0;1;32mactive (running)[0m since Wed 2026-04-08 02:06:11 UTC; 54ms ago
+   Main PID: 27203 (python)
+      Tasks: 1 (limit: 1110)
+     Memory: 2.6M (peak: 2.8M)
+        CPU: 19ms
+     CGroup: /system.slice/analyst-agent.service
+             └─[0;38;5;245m27203 /root/analyst-agent/venv/bin/python main.py[0m
+
+Apr 08 02:06:11 ubuntu-s-1vcpu-1gb-tor1-01 systemd[1]: Started analyst-agent.service - AI Consumer Staples Analyst.
