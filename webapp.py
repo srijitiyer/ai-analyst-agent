@@ -11,14 +11,27 @@ DB_PATH = Path(__file__).parent / "db" / "knowledge.db"
 
 
 def render_research_content(content):
-    """Render research content."""
+    """Render research content with clean formatting."""
     import re
-    # Remove any broken table formatting — convert pipes to dashes
-    content = re.sub(r'\|', ' — ', content)
-    content = re.sub(r'-{3,}', '', content)
+    content = re.sub(r'(?i)let me (search|gather|look|find|check|synthesize).*?\n', '', content)
+    content = re.sub(r'(?i)i\'ll (search|conduct|look|gather).*?\n', '', content)
+    content = re.sub(r'(?i)now (I have|let me).*?\n', '', content)
+    lines = content.split('\n')
+    clean_lines = []
+    for line in lines:
+        if re.match(r'^[\s\|\-\+:]+$', line) and '|' in line:
+            continue
+        if line.strip().startswith('|') and line.strip().endswith('|'):
+            cells = [c.strip() for c in line.strip('|').split('|') if c.strip()]
+            clean_lines.append(' · '.join(cells))
+        else:
+            clean_lines.append(line)
+    content = '\n'.join(clean_lines)
     content = re.sub(r'\n{3,}', '\n\n', content)
+    content = content.strip()
+# Escape dollar signs so Streamlit doesn't render them as LaTeX math
+    content = content.replace('$', '\\$')
     st.markdown(content)
-
 
 def get_conn():
     conn = sqlite3.connect(str(DB_PATH))
@@ -312,7 +325,7 @@ with tab5:
                 clean_content = re.sub(r'\n{3,}', '\n\n', clean_content)
                 clean_content = clean_content.strip()
 
-                render_research_content(research_content)
+                render_research_content(clean_content)
                 col1, col2 = st.columns(2)
                 with col1:
                     if c.get("bull_case"):
@@ -332,7 +345,7 @@ with tab5:
                     for n in other_notes:
                         icon = {"alert": "🔔", "thesis_review": "📋", "earnings_reaction": "📢", "material_event": "📰", "predictions": "🔮"}.get(n["topic"], "📝")
                         with st.expander(f"{icon} [{n['date']}] {n['topic']}", expanded=False):
-                            st.markdown(n["content"])
+                            render_research_content(n["content"])
     else:
         st.info("No research completed yet.")
 

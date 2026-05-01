@@ -18,6 +18,7 @@ from bot.telegram_bot import run_bot, send_telegram_message
 from bot.email_sender import send_briefing_email
 
 _seen_news = set()
+_seen_earnings = set()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -56,8 +57,9 @@ async def morning_intelligence():
     import asyncio as aio
     import anthropic as anth
     from data.fetchers import MarketDataFetcher, NewsFetcher, EarningsCalendar
-    global _seen_news
+    global _seen_news, _seen_earnings
     _seen_news = set()  # Reset daily
+    _seen_earnings = set()
     client = anth.Anthropic(api_key=ANTHROPIC_API_KEY)
     market = MarketDataFetcher()
     news_fetcher = NewsFetcher()
@@ -80,8 +82,13 @@ async def morning_intelligence():
                     continue
 
                 days_diff = (datetime.now().replace(hour=0, minute=0, second=0) - ed.replace(hour=0, minute=0, second=0)).days
-                if 0 <= days_diff <= 2:
+                if 0 <= days_diff <= 1:
                     earnings_tickers.append(ticker)
+		    
+                elif -1<=days_diff<0:
+                     
+                    await send_telegram_message(f"📅 Heads up: {ticker} ({name}) reports earnings tomorrow.")
+
         except Exception:
             continue
 
@@ -139,6 +146,8 @@ Be specific with numbers. This is HIGH PRIORITY."""
                 analysis = "\n".join(analysis_parts)
 
                 knowledge.add_note(ticker, "earnings_reaction", analysis, source="morning_routine", importance="high")
+
+                _seen_earnings.add(ticker)    
                 await send_telegram_message(f"📢 EARNINGS UPDATE: {ticker}\n\n{analysis[:3500]}")
                 await aio.sleep(5)
 
@@ -366,7 +375,7 @@ async def monitor_focus_companies():
     finnhub_news = FinnhubNewsFetcher()
     market = MarketDataFetcher()
 
-    global _seen_news
+    global _seen_news,_seen_earnings
     alerts = []
     tier2_queue = []  # Stocks that need Claude analysis
 
@@ -451,7 +460,7 @@ async def monitor_focus_companies():
             from data.fetchers import EarningsCalendar
             ec = EarningsCalendar()
             earnings_date = ec.get_next_earnings(ticker)
-            if earnings_date:
+            if earnings_date and ticker not in _seen_earnings :
                 try:
                     from pandas import Timestamp
                     if isinstance(earnings_date, str):
@@ -566,6 +575,7 @@ Provide an EARNINGS REACTION analysis:
 
                     knowledge.add_note(ticker, "earnings_reaction", earnings_analysis, source="monitor", importance="high")
 
+                    _seen_earnings.add(ticker)
                     digest_parts.append(f"📢 {ticker} (${price}) EARNINGS REACTION")
                     digest_parts.append(earnings_analysis[:1500])
                     digest_parts.append("")
@@ -609,7 +619,7 @@ EARNINGS: true/false"""
             is_earnings = "earnings: true" in news_text.lower()
             is_material = "material: true" in news_text.lower()
 
-            if is_earnings:
+            if is_earnings and ticker not in _seen_earnings :
                 await send_telegram_message(f"📢 EARNINGS DETECTED: {ticker}")
                 try:
                     earnings_response = client.messages.create(
@@ -645,6 +655,7 @@ Provide an EARNINGS REACTION analysis:
                     earnings_analysis = re.sub(r'\n{3,}', '\n\n', earnings_analysis)
 
                     knowledge.add_note(ticker, "earnings_reaction", earnings_analysis, source="monitor", importance="high")
+                    _seen_earnings.add(ticker)
                     await send_telegram_message(f"📢 EARNINGS REACTION: {ticker}\n\n{earnings_analysis[:3500]}")
                     alerts.append({"ticker": ticker, "summary": f"Earnings for {ticker}", "severity": "high"})
 
@@ -830,8 +841,12 @@ Reply ONLY JSON: {{"update": true/false, "new_stance": "bull/bear/neutral", "rea
         await send_telegram_message(f"✅ {len(routine_reviews)} other theses unchanged.")
 
 # Check if thesis reviews triggered a trade signal
-    from agent.portfolio_manager import PortfolioManager
-    pm = PortfolioManager(knowledge)
+    # Check if thesis reviews triggered a trade signal — only if market still open
+    if not is_market_hours():
+        logger.info("Market closed — skipping EOD trade check")
+    else:
+        from agent.portfolio_manager import PortfolioManager
+        pm = PortfolioManager(knowledge)
     pm.refresh_prices()
     trade_signal = pm.calculate_trade_score()
 
@@ -869,31 +884,10 @@ async def post_research_trade(trigger_reason):
     if not is_market_day():
         logger.info("Weekend — skipping trading.")
         return
-    logger.info(f"Trading triggered by: {trigger_reason}")
-    try:
-        from agent.portfolio_manager import PortfolioManager
-        pm = PortfolioManager(knowledge)
-        result = pm.run_trading_session()
-
-        msg_parts = [f"🔔 TRADING SESSION (trigger: {trigger_reason})\n"]
-        if result["market_outlook"]:
-            msg_parts.append(f"Market: {result['market_outlook']}\n")
-
-        if result["executed"]:
-            for t in result["executed"]:
-                icon = "🟢" if t["action"] == "BUY" else "🔴"
-                msg_parts.append(f"{icon} {t['action']} {t['shares']} {t['ticker']} @ ${t['price']:.2f}")
-                msg_parts.append(f"   {t['rationale']}")
-        else:
-            msg_parts.append("No trades warranted.")
-            if result.get("hold_rationale"):
-                msg_parts.append(result["hold_rationale"][:300])
-
-        await send_telegram_message("\n".join(msg_parts))
-    except Exception as e:
-        logger.error(f"Trading error: {e}")
-        await send_telegram_message(f"❌ Trading error: {str(e)[:300]}")
-
+    if not is_market_hours():
+        logger.info("After hours — skipping trading.")
+        await send_telegram_message(f"📊 Trade signal detected ({trigger_reason}) but market is closed. Will evaluate tomorrow.")
+        return
 
 async def event_driven_trade(ticker, alert_summary):
     """Triggered when monitoring detects a material event."""
@@ -1110,7 +1104,7 @@ async def main():
     # 7:00 AM — Morning intelligence (earnings + material events)
     scheduler.add_job(
         morning_intelligence,
-        CronTrigger(hour=RESEARCH_START_HOUR, minute=0),
+        CronTrigger(hour=RESEARCH_START_HOUR, minute=30),
         id="morning_intelligence",
     )
 
@@ -1143,7 +1137,7 @@ async def main():
     # 4:30 PM — End of day thesis review
     scheduler.add_job(
         end_of_day_thesis_review,
-        CronTrigger(hour=16, minute=30),
+        CronTrigger(hour=15, minute=30),
         id="eod_thesis_review",
     )
 

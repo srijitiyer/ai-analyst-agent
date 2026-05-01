@@ -181,14 +181,15 @@ CREATE TABLE IF NOT EXISTS trade_reviews (
             )
         self.conn.commit()
 
-    # --- Research Notes ---
+
     def add_note(self, ticker, topic, content, source="claude", importance="medium"):
         self.conn.execute(
-            """INSERT INTO research_notes (ticker, date, topic, content, source, importance)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (ticker, datetime.now().strftime("%Y-%m-%d"), topic, content, source, importance),
+            """INSERT INTO research_notes (ticker, date, topic, content, source, importance, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (ticker, datetime.now().strftime("%Y-%m-%d"), topic, content, source, importance, datetime.now().isoformat()),
         )
         self.conn.commit()
+    # --- Research Notes ---
 
     def get_recent_notes(self, ticker, days=30):
         cutoff = (datetime.now() - timedelta(days=days)).isoformat()
@@ -430,11 +431,10 @@ CREATE TABLE IF NOT EXISTS trade_reviews (
    # --- Trade Reviews ---
     def save_trade_review(self, trade_id, ticker, action, entry_price, review_price, pnl_pct, review_type, verdict, lesson):
         self.conn.execute("""
-            INSERT INTO trade_reviews (trade_id, ticker, action, entry_price, review_price, pnl_pct, review_type, verdict, lesson)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (trade_id, ticker, action, entry_price, review_price, pnl_pct, review_type, verdict, lesson))
+            INSERT INTO trades (ticker, action, shares, price, notional, rationale, signal_source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (ticker, action, shares, price, notional, rationale, signal_source, datetime.now().isoformat()))
         self.conn.commit()
-
     def get_trade_reviews(self, limit=20):
         rows = self.conn.execute("SELECT * FROM trade_reviews ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]

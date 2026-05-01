@@ -374,6 +374,57 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for i in range(0, len(reply), 4000):
         await update.message.reply_text(reply[i:i+4000])
 
+async def handle_news(update, context):
+    """Force a news check for a specific ticker."""
+    if str(update.effective_chat.id) != TELEGRAM_CHAT_ID:
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /news TICKER")
+        return
+    ticker = context.args[0].upper()
+    if ticker not in COVERAGE_UNIVERSE:
+        await update.message.reply_text(f"{ticker} is not in coverage universe.")
+        return
+    await update.message.reply_text(f"Checking news for {ticker}...")
+    try:
+        import anthropic
+        from agent.memory import KnowledgeStore
+        knowledge = KnowledgeStore()
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        thesis = knowledge.get_thesis(ticker)
+        thesis_text = ""
+        if thesis:
+            thesis_text = f"\nCurrent thesis: {thesis.get('stance', 'N/A')} - Bull: {thesis.get('bull_case', 'N/A')} | Bear: {thesis.get('bear_case', 'N/A')}"
+        response = client.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=2048,
+            tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}],
+            messages=[{
+                "role": "user",
+                "content": f"""Search for the latest news on {ticker} ({COVERAGE_UNIVERSE[ticker]}) from today and the past 24 hours.
+{thesis_text}
+
+Report:
+1. Any earnings results or guidance updates
+2. Analyst upgrades/downgrades or price target changes
+3. Material events (M&A, CEO changes, product news)
+4. How any news impacts the investment thesis
+
+If nothing material, say so. Be concise. No tables."""
+            }],
+        )
+        result = ""
+        for block in response.content:
+            if hasattr(block, "text") and block.text:
+                result += block.text
+        if result:
+            result = f"📰 News check for {ticker}:\n\n{result}"
+            await update.message.reply_text(result[:4000])
+            knowledge.add_note(ticker, "news_digest", result[:2000], source="manual_news_check", importance="medium")
+        else:
+            await update.message.reply_text(f"No news found for {ticker}.")
+    except Exception as e:
+        await update.message.reply_text(f"Error: {str(e)}")
 
 # --- Proactive messaging (called by scheduler) ---
 async def send_telegram_message(text):
@@ -397,5 +448,6 @@ def run_bot():
     app.add_handler(CommandHandler("portfolio", portfolio_cmd))
     app.add_handler(CommandHandler("trade", trade_cmd))
     app.add_handler(CommandHandler("earnings", earnings_cmd))
+    app.add_handler(CommandHandler("news", handle_news))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat_handler))
     return app

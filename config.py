@@ -79,7 +79,7 @@ COMPANIES_PER_DAY = 3
 
 # --- Model Tiers ---
 # Deep tasks: research, trading decisions (quality matters)
-RESEARCH_MODEL = "claude-haiku-4-5-20251001"
+RESEARCH_MODEL = "claude-sonnet-4-6"
 TRADING_MODEL = "claude-haiku-4-5-20251001"
 # Light tasks: chat, monitoring, extraction (speed + cost matters)
 CHAT_MODEL = "claude-haiku-4-5-20251001"
